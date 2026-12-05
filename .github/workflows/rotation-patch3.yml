@@ -1,0 +1,85 @@
+name: rotation-patch-v3
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/rotation-patch3.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  patch-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Switch to single-press D-pad up rotation toggle
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+
+          p = Path('app/src/main/java/io/leancast/app/PlayerActivity.kt')
+          s = p.read_text(encoding='utf-8')
+          if 'KeyEvent.KEYCODE_DPAD_UP -> {' in s:
+              print('already patched')
+              sys.exit(0)
+
+          old = '\n'.join([
+          '            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {',
+          '                if (keyCode == KeyEvent.KEYCODE_DPAD_UP && (event?.repeatCount ?: 0) > 0) {',
+          '                    cyclePictureRotation()',
+          '                } else {',
+          '                    showOsdBars(persistent = session.state != TransportState.PLAYING)',
+          '                    if (session.state == TransportState.PAUSED_PLAYBACK) scheduleOledPauseDim()',
+          '                }',
+          '                true',
+          '            }',
+          ])
+          if s.count(old) != 1:
+              print('anchor count: ' + str(s.count(old)))
+              sys.exit(1)
+
+          new = '\n'.join([
+          '            KeyEvent.KEYCODE_DPAD_UP -> {',
+          '                // Single tap cycles 90 -> 270 -> 0; held key repeats are ignored.',
+          '                if ((event?.repeatCount ?: 0) == 0) {',
+          '                    cyclePictureRotation()',
+          '                }',
+          '                true',
+          '            }',
+          '            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {',
+          '                showOsdBars(persistent = session.state != TransportState.PLAYING)',
+          '                if (session.state == TransportState.PAUSED_PLAYBACK) scheduleOledPauseDim()',
+          '                true',
+          '            }',
+          ])
+          s = s.replace(old, new, 1)
+          p.write_text(s, encoding='utf-8')
+          print('switched to single-press rotation toggle')
+          PY
+
+      - name: Commit patch
+        run: |
+          git config user.name "leancast-patch-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(player): single D-pad up press cycles picture rotation" || echo "no changes"
+          git push
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build debug APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeanCast-rotation-v3
+          path: app/build/outputs/apk/debug/app-debug.apk

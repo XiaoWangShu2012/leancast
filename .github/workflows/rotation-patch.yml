@@ -1,0 +1,167 @@
+name: rotation-patch
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/rotation-patch.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  patch-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply rotation patch
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path('app/src/main/java/io/leancast/app/PlayerActivity.kt')
+          src = path.read_text(encoding='utf-8')
+          if 'applyPictureRotation' in src:
+              print('already patched')
+              sys.exit(0)
+
+          block = '\n'.join([
+          '    /** -1 = auto (portrait source rotates 90 deg), 0/90/270 = manual override. */',
+          '    private var pictureRotationDeg: Int = -1',
+          '',
+          '    /** Rotates portrait sources 90/270 deg so a physically rotated TV shows them fullscreen. */',
+          '    private fun applyPictureRotation() {',
+          '        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return',
+          '        val vs = playerView.player?.videoSize',
+          '        val unapplied = vs?.unappliedRotationDegrees ?: 0',
+          '        val swapped = unapplied == 90 || unapplied == 270',
+          '        val rawW = vs?.width ?: 0',
+          '        val rawH = vs?.height ?: 0',
+          '        val vw = if (swapped) rawH else rawW',
+          '        val vh = if (swapped) rawW else rawH',
+          '        if (vw <= 0 || vh <= 0) {',
+          '            if (pictureRotationDeg != -1) {',
+          '                pictureRotationDeg = -1',
+          '                resetPictureTransform()',
+          '            }',
+          '            return',
+          '        }',
+          '        val wanted = if (pictureRotationDeg < 0) {',
+          '            if (vh > vw) 90 else 0',
+          '        } else {',
+          '            pictureRotationDeg',
+          '        }',
+          '        if (wanted == 0) {',
+          '            if (playerView.rotation != 0f) resetPictureTransform()',
+          '            return',
+          '        }',
+          '        val w = playerView.width',
+          '        val h = playerView.height',
+          '        if (w == 0 || h == 0) return',
+          '        val scale = w.toFloat() / h.toFloat()',
+          '        if (playerView.rotation != wanted.toFloat() || playerView.scaleX != scale) {',
+          '            playerView.pivotX = w / 2f',
+          '            playerView.pivotY = h / 2f',
+          '            playerView.rotation = wanted.toFloat()',
+          '            playerView.scaleX = scale',
+          '            playerView.scaleY = scale',
+          '        }',
+          '    }',
+          '',
+          '    private fun resetPictureTransform() {',
+          '        playerView.rotation = 0f',
+          '        playerView.scaleX = 1f',
+          '        playerView.scaleY = 1f',
+          '    }',
+          '',
+          '    /** Long-press D-pad up: 90 -> 270 -> 0 so either TV rotation direction can be matched. */',
+          '    private fun cyclePictureRotation() {',
+          '        val vs = playerView.player?.videoSize',
+          '        val portrait = vs != null && vs.height > vs.width',
+          '        pictureRotationDeg = when (pictureRotationDeg) {',
+          '            90 -> 270',
+          '            270 -> 0',
+          '            0 -> 90',
+          '            else -> if (portrait) 90 else 0',
+          '        }',
+          '        applyPictureRotation()',
+          '        showCenterMessage(',
+          '            iconRes = R.drawable.ic_osd_speed,',
+          '            iconTint = Color.parseColor("#38BDF8"),',
+          '            mainText = pictureRotationDeg.toString() + "\\u00b0",',
+          '            subText = "",',
+          '            persistent = false,',
+          '        )',
+          '    }',
+          '',
+          ])
+
+          anchor = '    private fun attachPlayerIfMissing() {'
+          if src.count(anchor) != 1:
+              print('anchor attachPlayerIfMissing not unique: ' + str(src.count(anchor)))
+              sys.exit(1)
+          src = src.replace(anchor, block + anchor, 1)
+
+          old_tick = '\n'.join([
+          '            refreshProgressUi()',
+          '            ui.postDelayed(this, 250L)',
+          ])
+          if src.count(old_tick) != 1:
+              print('tick anchor not unique: ' + str(src.count(old_tick)))
+              sys.exit(1)
+          src = src.replace(old_tick, '\n'.join([
+          '            applyPictureRotation()',
+          '            refreshProgressUi()',
+          '            ui.postDelayed(this, 250L)',
+          ]), 1)
+
+          old_key = '\n'.join([
+          '            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {',
+          '                showOsdBars(persistent = session.state != TransportState.PLAYING)',
+          '                if (session.state == TransportState.PAUSED_PLAYBACK) scheduleOledPauseDim()',
+          '                true',
+          '            }',
+          ])
+          if src.count(old_key) != 1:
+              print('key anchor not unique: ' + str(src.count(old_key)))
+              sys.exit(1)
+          src = src.replace(old_key, '\n'.join([
+          '            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {',
+          '                if (keyCode == KeyEvent.KEYCODE_DPAD_UP && (event?.repeatCount ?: 0) > 0) {',
+          '                    cyclePictureRotation()',
+          '                } else {',
+          '                    showOsdBars(persistent = session.state != TransportState.PLAYING)',
+          '                    if (session.state == TransportState.PAUSED_PLAYBACK) scheduleOledPauseDim()',
+          '                }',
+          '                true',
+          '            }',
+          ]), 1)
+
+          path.write_text(src, encoding='utf-8')
+          print('patched OK')
+          PY
+
+      - name: Commit patch
+        run: |
+          git config user.name "leancast-patch-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(player): rotate portrait video 90/270 deg, long-press D-pad up to cycle" || echo "no changes"
+          git push
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build debug APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeanCast-rotation-debug
+          path: app/build/outputs/apk/debug/app-debug.apk

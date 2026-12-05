@@ -236,12 +236,13 @@ class PlayerActivity : AppCompatActivity() {
             setBackgroundColor(Color.BLACK)
         }
 
-        playerView = PlayerView(this).apply {
+        playerView = (layoutInflater.inflate(R.layout.view_player, null) as PlayerView).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            // Disable Media3's touch-centric controller; we render a dedicated TV OSD.
+            // TextureView surface: SurfaceView ignores the 90/270 degree
+            // rotation transform used for portrait sources.
             useController = false
             isFocusable = false
         }

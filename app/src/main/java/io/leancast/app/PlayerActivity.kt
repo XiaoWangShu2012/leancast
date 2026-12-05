@@ -128,6 +128,7 @@ class PlayerActivity : AppCompatActivity() {
     }
     private val tickProgress = object : Runnable {
         override fun run() {
+            applyPictureRotation()
             refreshProgressUi()
             ui.postDelayed(this, 250L)
         }
@@ -311,6 +312,73 @@ class PlayerActivity : AppCompatActivity() {
      * activity started, leaving the video with no surface (audio only, no
      * error). Re-attach whenever we notice the mismatch.
      */
+    /** -1 = auto (portrait source rotates 90 deg), 0/90/270 = manual override. */
+    private var pictureRotationDeg: Int = -1
+
+    /** Rotates portrait sources 90/270 deg so a physically rotated TV shows them fullscreen. */
+    private fun applyPictureRotation() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val vs = playerView.player?.videoSize
+        val unapplied = vs?.unappliedRotationDegrees ?: 0
+        val swapped = unapplied == 90 || unapplied == 270
+        val rawW = vs?.width ?: 0
+        val rawH = vs?.height ?: 0
+        val vw = if (swapped) rawH else rawW
+        val vh = if (swapped) rawW else rawH
+        if (vw <= 0 || vh <= 0) {
+            if (pictureRotationDeg != -1) {
+                pictureRotationDeg = -1
+                resetPictureTransform()
+            }
+            return
+        }
+        val wanted = if (pictureRotationDeg < 0) {
+            if (vh > vw) 90 else 0
+        } else {
+            pictureRotationDeg
+        }
+        if (wanted == 0) {
+            if (playerView.rotation != 0f) resetPictureTransform()
+            return
+        }
+        val w = playerView.width
+        val h = playerView.height
+        if (w == 0 || h == 0) return
+        val scale = w.toFloat() / h.toFloat()
+        if (playerView.rotation != wanted.toFloat() || playerView.scaleX != scale) {
+            playerView.pivotX = w / 2f
+            playerView.pivotY = h / 2f
+            playerView.rotation = wanted.toFloat()
+            playerView.scaleX = scale
+            playerView.scaleY = scale
+        }
+    }
+
+    private fun resetPictureTransform() {
+        playerView.rotation = 0f
+        playerView.scaleX = 1f
+        playerView.scaleY = 1f
+    }
+
+    /** Long-press D-pad up: 90 -> 270 -> 0 so either TV rotation direction can be matched. */
+    private fun cyclePictureRotation() {
+        val vs = playerView.player?.videoSize
+        val portrait = vs != null && vs.height > vs.width
+        pictureRotationDeg = when (pictureRotationDeg) {
+            90 -> 270
+            270 -> 0
+            0 -> 90
+            else -> if (portrait) 90 else 0
+        }
+        applyPictureRotation()
+        showCenterMessage(
+            iconRes = R.drawable.ic_osd_speed,
+            iconTint = Color.parseColor("#38BDF8"),
+            mainText = pictureRotationDeg.toString() + "\u00b0",
+            subText = "",
+            persistent = false,
+        )
+    }
     private fun attachPlayerIfMissing() {
         if (playerView.player == null) {
             playerView.player = CastBus.port?.currentPlayer
@@ -348,8 +416,12 @@ class PlayerActivity : AppCompatActivity() {
                 true
             }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {
-                showOsdBars(persistent = session.state != TransportState.PLAYING)
-                if (session.state == TransportState.PAUSED_PLAYBACK) scheduleOledPauseDim()
+                if (keyCode == KeyEvent.KEYCODE_DPAD_UP && (event?.repeatCount ?: 0) > 0) {
+                    cyclePictureRotation()
+                } else {
+                    showOsdBars(persistent = session.state != TransportState.PLAYING)
+                    if (session.state == TransportState.PAUSED_PLAYBACK) scheduleOledPauseDim()
+                }
                 true
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {

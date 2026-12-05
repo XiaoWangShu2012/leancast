@@ -416,13 +416,16 @@ class PlayerActivity : AppCompatActivity() {
                 else session.resume()
                 true
             }
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_UP && (event?.repeatCount ?: 0) > 0) {
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                // Single tap cycles 90 -> 270 -> 0; held key repeats are ignored.
+                if ((event?.repeatCount ?: 0) == 0) {
                     cyclePictureRotation()
-                } else {
-                    showOsdBars(persistent = session.state != TransportState.PLAYING)
-                    if (session.state == TransportState.PAUSED_PLAYBACK) scheduleOledPauseDim()
                 }
+                true
+            }
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {
+                showOsdBars(persistent = session.state != TransportState.PLAYING)
+                if (session.state == TransportState.PAUSED_PLAYBACK) scheduleOledPauseDim()
                 true
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
